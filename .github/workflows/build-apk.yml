@@ -18,7 +18,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-        - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
@@ -37,4 +37,4 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk 1878-widget.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest 1878-widget.apk --title "1878 即時小工具（最新版）" --notes "手機下載 1878-widget.apk 後安裝即可。"
+          gh release create latest 1878-widget.apk --title "1878 widget latest" --notes "Download 1878-widget.apk and install."
