@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">1878 即時</string>
+    <string name="widget_name">1878 · 1878A · 1878B 即時動態</string>
+    <string name="widget_title">1878 · A · B 即時</string>
+    <string name="loading">載入中…</string>
+    <string name="open_map">地圖</string>
+    <string name="empty">點右上角 ⟳ 取得即時資料</string>
+</resources>
