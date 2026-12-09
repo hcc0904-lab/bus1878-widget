@@ -1,135 +1,145 @@
 package tw.bus1878.widget;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.graphics.Bitmap;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.os.Bundle;
-import android.text.InputType;
-import android.text.method.LinkMovementMethod;
-import android.text.util.Linkify;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
-import java.util.List;
+import org.json.JSONObject;
 
-/** 設定 TDX 金鑰與更新間隔，並預覽小工具畫面。 */
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** 全路線即時地圖（WebView + assets/map.html），資料由原生程式抓取後傳給網頁。 */
 public class MainActivity extends Activity {
-    private EditText id, sec, ivl;
-    private TextView status;
-    private ImageView preview;
+    private static final int REQ_LOCATION = 7;
+    private WebView web;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private String geoOrigin;
+    private GeolocationPermissions.Callback geoCallback;
 
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    private EditText field(LinearLayout box, String label, int type) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(14);
-        t.setPadding(0, dp(14), 0, dp(4));
-        box.addView(t);
-        EditText e = new EditText(this);
-        e.setInputType(type);
-        e.setSingleLine(true);
-        box.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
-        return e;
+    private static String safeRoute(Intent i) {
+        String r = i == null ? null : i.getStringExtra(BusWidget.EXTRA_ROUTE);
+        return r != null && r.matches("[A-Za-z0-9]{1,12}") ? r : null;
     }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        setTitle("1878 即時小工具");
-        ScrollView sv = new ScrollView(this);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(16), dp(20), dp(32));
-        sv.addView(box);
+        getWindow().setStatusBarColor(Color.parseColor("#0F172A"));
+        getWindow().setNavigationBarColor(Color.parseColor("#0F172A"));
 
-        TextView intro = new TextView(this);
-        intro.setTextSize(15);
-        intro.setText("顯示 1878、1878A、1878B 兩個方向的即時車輛位置。\n\n"
-                + "1. 到 https://tdx.transportdata.tw 免費註冊，於「會員中心 → API 金鑰」取得 Client Id 與 Client Secret。\n"
-                + "2. 填入下方並按「儲存並測試」。\n"
-                + "3. 回到主畫面，長按空白處 → 小工具 → 找「1878 即時小工具」拖到主畫面。");
-        Linkify.addLinks(intro, Linkify.WEB_URLS);
-        intro.setMovementMethod(LinkMovementMethod.getInstance());
-        box.addView(intro);
-
-        id = field(box, "Client Id", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        sec = field(box, "Client Secret", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        ivl = field(box, "自動更新間隔（秒，最少 60）", InputType.TYPE_CLASS_NUMBER);
-
-        SharedPreferences p = Tdx.prefs(this);
-        id.setText(p.getString("id", ""));
-        sec.setText(p.getString("sec", ""));
-        ivl.setText(String.valueOf(p.getInt("ivl", 60)));
-
-        Button save = new Button(this);
-        save.setText("儲存並測試");
-        save.setOnClickListener(v -> save());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(16);
-        box.addView(save, lp);
-
-        status = new TextView(this);
-        status.setTextSize(14);
-        status.setPadding(0, dp(12), 0, dp(12));
-        box.addView(status);
-
-        preview = new ImageView(this);
-        preview.setAdjustViewBounds(true);
-        box.addView(preview, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        setContentView(sv);
-        if (!p.getString("id", "").isEmpty()) test();
-    }
-
-    private void save() {
-        int s;
-        try {
-            s = Integer.parseInt(ivl.getText().toString().trim());
-        } catch (NumberFormatException e) {
-            s = 60;
-        }
-        s = Math.max(60, Math.min(1800, s));
-        ivl.setText(String.valueOf(s));
-        Tdx.prefs(this).edit()
-                .putString("id", id.getText().toString().trim())
-                .putString("sec", sec.getText().toString().trim())
-                .putInt("ivl", s)
-                .remove("tok").remove("tokExp")
-                .apply();
-        BusWidget.schedule(this);
-        test();
-    }
-
-    private void test() {
-        status.setText("連線中…");
-        final android.content.Context app = getApplicationContext();
-        new Thread(() -> {
-            try {
-                List<Tdx.Row> rows = Tdx.fetch(app);
-                final Bitmap bmp = Renderer.draw(rows, BusWidget.IMG_W);
-                int buses = 0;
-                for (Tdx.Row r : rows) buses += r.buses.size();
-                final String msg = "連線成功：" + rows.size() + " 個路線方向，目前 " + buses + " 輛車在路上。下方為小工具預覽。";
-                runOnUiThread(() -> {
-                    status.setText(msg);
-                    preview.setImageBitmap(bmp);
-                });
-                sendBroadcast(new Intent(app, BusWidget.class).setAction(BusWidget.ACTION_REFRESH));
-            } catch (Exception e) {
-                final String err = "失敗：" + e.getMessage();
-                runOnUiThread(() -> status.setText(err));
+        web = new WebView(this);
+        web.setBackgroundColor(Color.parseColor("#0B1120"));
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setGeolocationEnabled(true);
+        web.addJavascriptInterface(new Bridge(getApplicationContext()), "AndroidBusBridge");
+        web.setWebViewClient(new WebViewClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+                if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                        || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    cb.invoke(origin, true, false);
+                } else {
+                    geoOrigin = origin;
+                    geoCallback = cb;
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+                }
             }
-        }).start();
+        });
+        setContentView(web);
+
+        String route = safeRoute(getIntent());
+        web.loadUrl("file:///android_asset/map.html" + (route != null ? "?route=" + route : ""));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String route = safeRoute(intent);
+        if (route != null && web != null) {
+            web.evaluateJavascript("window.focusRouteFromAndroid && window.focusRouteFromAndroid('" + route + "')", null);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (code != REQ_LOCATION || geoCallback == null) return;
+        boolean ok = false;
+        for (int r : results) if (r == PackageManager.PERMISSION_GRANTED) ok = true;
+        geoCallback.invoke(geoOrigin, ok, false);
+        geoCallback = null;
+    }
+
+    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+    @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        if (web != null) {
+            web.removeJavascriptInterface("AndroidBusBridge");
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+
+    private void sendToPage(String fn, String json) {
+        ui.post(() -> {
+            if (web != null) web.evaluateJavascript("window." + fn + "(" + JSONObject.quote(json) + ")", null);
+        });
+    }
+
+    /** 給 map.html 呼叫的介面。 */
+    final class Bridge {
+        private final Context app;
+
+        Bridge(Context app) { this.app = app; }
+
+        @JavascriptInterface
+        public void requestGeometries() {
+            io.execute(() -> {
+                String out;
+                try {
+                    out = BusData.geometriesJson(app);
+                } catch (Exception e) {
+                    out = "{\"routes\":[]}";
+                }
+                sendToPage("onAndroidGeometries", out);
+            });
+        }
+
+        @JavascriptInterface
+        public void requestStatuses() {
+            io.execute(() -> {
+                String out;
+                try {
+                    out = BusData.fetchStatuses(app).toString();
+                    BusWidget.render(app, null);       // 順便更新主畫面小工具
+                } catch (Exception e) {
+                    JSONObject c = BusData.cachedStatuses(app);
+                    out = c != null ? c.toString() : "{\"routes\":[],\"total_buses\":0,\"updated_at\":\"--\"}";
+                }
+                sendToPage("onAndroidStatuses", out);
+            });
+        }
     }
 }
