@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>1878 · 1878A · 1878B 即時地圖</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <style>
+    :root {
+      --bg: #0B1120;
+      --surface: #111827;
+      --surface-2: #1E293B;
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #F8FAFC;
+      --muted: #94A3B8;
+      --accent: #38BDF8;
+      --green: #22C55E;
+      --amber: #F59E0B;
+      --red: #EF4444;
+      --header-h: 58px;
+      --nav-h: 56px;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      width: 100%; height: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+
+    /* Header */
+    .app-header {
+      position: fixed; top: 0; left: 0; right: 0;
+      height: var(--header-h);
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px;
+      z-index: 1000;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-badge {
+      background: linear-gradient(135deg, #0284C7, #0EA5E9);
+      color: #fff; font-weight: 800; font-size: 14px;
+      padding: 5px 9px; border-radius: 10px;
+      letter-spacing: 0.5px; flex-shrink: 0;
+    }
+    .brand-text { display: flex; flex-direction: column; min-width: 0; }
+    .brand-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .dot-live {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--green); display: inline-block;
+      box-shadow: 0 0 8px var(--green);
+    }
+
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .pill-count {
+      background: rgba(34, 197, 94, 0.16);
+      border: 1px solid rgba(34, 197, 94, 0.4);
+      color: #86EFAC;
+      font-size: 12px; font-weight: 700;
+      padding: 4px 9px; border-radius: 999px;
+      white-space: nowrap;
+    }
+    .btn-icon {
+      background: var(--surface-2); color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px; height: 34px; padding: 0 10px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .btn-icon:active { transform: scale(0.96); }
+    .btn-icon.spinning svg { animation: spin 0.9s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    .progress-bar {
+      position: fixed; top: var(--header-h); left: 0; right: 0; height: 2px;
+      background: rgba(255,255,255,0.06); z-index: 1001;
+    }
+    .progress-fill {
+      height: 100%; width: 100%;
+      background: linear-gradient(90deg, #0EA5E9, #22C55E);
+      transform-origin: left center;
+      transition: transform 0.95s linear;
+    }
+
+    /* Main Containers */
+    .main-area {
+      position: fixed;
+      top: calc(var(--header-h) + 2px);
+      bottom: var(--nav-h);
+      left: 0; right: 0;
+    }
+    .view-pane {
+      width: 100%; height: 100%;
+      display: none;
+      position: relative;
+    }
+    .view-pane.active { display: block; }
+
+    /* Map View */
+    #map { width: 100%; height: 100%; background: #0f172a; }
+
+    .filter-strip {
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; gap: 6px; overflow-x: auto;
+      padding-bottom: 4px; z-index: 600;
+      scrollbar-width: none;
+    }
+    .filter-strip::-webkit-scrollbar { display: none; }
+    .chip {
+      flex-shrink: 0;
+      background: rgba(15, 23, 42, 0.9);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      color: #E2E8F0;
+      font-size: 12px; font-weight: 600;
+      padding: 6px 11px; border-radius: 999px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+    }
+    .chip .swatch { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .chip.active {
+      background: #0284C7;
+      border-color: #38BDF8;
+      color: #FFFFFF;
+    }
+
+    .map-fab-stack {
+      position: absolute; right: 12px; bottom: 136px;
+      display: flex; flex-direction: column; gap: 8px;
+      z-index: 600;
+    }
+    .fab-btn {
+      width: 42px; height: 42px; border-radius: 12px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #F8FAFC;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      font-size: 18px; cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+    }
+
+    /* Bottom Drawer on Map */
+    .map-drawer {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      background: rgba(15, 23, 42, 0.96);
+      backdrop-filter: blur(14px);
+      border-top: 1px solid var(--border);
+      border-radius: 16px 16px 0 0;
+      z-index: 650;
+      transition: height 0.25s ease;
+      height: 124px;
+      display: flex; flex-direction: column;
+      box-shadow: 0 -6px 24px rgba(0,0,0,0.45);
+    }
+    .map-drawer.expanded { height: 62%; }
+    .drawer-handle-bar {
+      padding: 8px 14px 6px;
+      display: flex; align-items: center; justify-content: space-between;
+      cursor: pointer; flex-shrink: 0;
+    }
+    .drawer-pill {
+      width: 36px; height: 4px; border-radius: 2px;
+      background: rgba(148, 163, 184, 0.45);
+      position: absolute; left: 50%; transform: translateX(-50%); top: 6px;
+    }
+    .drawer-title { font-size: 13px; font-weight: 700; margin-top: 4px; }
+    .drawer-sub { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .drawer-body {
+      overflow-y: auto; padding: 4px 12px 12px; flex: 1;
+    }
+    .stop-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 10px; border-radius: 10px;
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid rgba(148, 163, 184, 0.12);
+      margin-bottom: 6px; cursor: pointer;
+    }
+    .stop-row:active { background: rgba(56, 189, 248, 0.15); }
+    .stop-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .stop-seq {
+      width: 22px; height: 22px; border-radius: 6px;
+      font-size: 11px; font-weight: 800; color: #fff;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .stop-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stop-cars { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+    .car-tag {
+      font-size: 10px; font-weight: 700;
+      background: rgba(245, 158, 11, 0.2); color: #FCD34D;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      padding: 1px 6px; border-radius: 6px;
+    }
+    .stop-eta {
+      font-size: 12px; font-weight: 700; flex-shrink: 0; margin-left: 8px;
+      padding: 3px 8px; border-radius: 8px;
+      background: rgba(148, 163, 184, 0.14); color: #E2E8F0;
+    }
+    .stop-eta.urgent {
+      background: rgba(239, 68, 68, 0.22);
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      color: #FCA5A5;
+    }
+    .stop-eta.scheduled {
+      background: rgba(56, 189, 248, 0.16);
+      color: #7DD3FC;
+    }
+
+    /* Widget Board View */
+    .board-scroll {
+      width: 100%; height: 100%;
+      overflow-y: auto;
+      padding: 12px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 10px;
+      align-content: start;
+    }
+    .route-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex; flex-direction: column; gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .route-card:hover { border-color: rgba(56, 189, 248, 0.5); }
+    .route-card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .route-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .route-code-pill {
+      font-size: 12px; font-weight: 800; color: #fff;
+      padding: 3px 8px; border-radius: 8px; flex-shrink: 0;
+    }
+    .route-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .state-badge {
+      font-size: 11px; font-weight: 700;
+      padding: 3px 8px; border-radius: 999px; flex-shrink: 0;
+    }
+    .state-running { background: rgba(34,197,94,0.18); color: #86EFAC; border: 1px solid rgba(34,197,94,0.4); }
+    .state-scheduled { background: rgba(56,189,248,0.16); color: #7DD3FC; border: 1px solid rgba(56,189,248,0.35); }
+    .state-unoperated { background: rgba(148,163,184,0.14); color: #94A3B8; }
+    .state-error { background: rgba(239,68,68,0.18); color: #FCA5A5; }
+
+    .mini-stops {
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .mini-stop-row {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; padding: 4px 6px; border-radius: 7px;
+      background: rgba(30, 41, 59, 0.55);
+    }
+    .mini-stop-name { color: #E2E8F0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mini-stop-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .mini-plate { font-size: 10px; font-weight: 700; color: #FCD34D; }
+    .mini-eta { font-size: 11px; font-weight: 700; color: #CBD5E1; }
+    .mini-eta.urgent { color: #FCA5A5; }
+
+    /* Custom Leaflet Bus Marker */
+    .bus-marker-wrap {
+      background: transparent; border: none;
+    }
+    /* 客運：小圓點（中心 = GPS 位置）+ 右側車牌 */
+    .bus-marker-wrap { overflow: visible; }
+    .bus-dot {
+      position: absolute; left: 0; top: 0;
+      width: 12px; height: 12px; border-radius: 50%;
+      border: 2px solid #fff;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.6);
+    }
+    .bus-dot.urgent { box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.6), 0 1px 4px rgba(0,0,0,0.6); }
+    .bus-plate {
+      position: absolute; left: 15px; top: -3px;
+      padding: 1px 5px; border-radius: 4px;
+      background: rgba(15,23,42,0.85); color: #fff;
+      font-size: 11px; font-weight: 700; line-height: 16px;
+      white-space: nowrap; pointer-events: none;
+    }
+
+    /* 站牌：小的空心圈，跟客運點區分 */
+    .stop-dot-marker {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: #fff;
+      border: 3px solid #38BDF8;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+    }
+
+    /* Bottom Navigation */
+    .bottom-nav {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      height: var(--nav-h);
+      background: rgba(15, 23, 42, 0.98);
+      border-top: 1px solid var(--border);
+      display: flex; z-index: 1000;
+    }
+    .nav-btn {
+      flex: 1; background: none; border: none; color: var(--muted);
+      font-size: 12px; font-weight: 700;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      cursor: pointer;
+    }
+    .nav-btn.active { color: var(--accent); }
+    .nav-btn span.ico { font-size: 18px; line-height: 1; }
+
+    /* Dark theme popup tweak */
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+      background: #0F172A; color: #F8FAFC;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .leaflet-popup-content { margin: 10px 12px; font-size: 13px; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-badge">1878</div>
+      <div class="brand-text">
+        <div class="brand-title">1878 · 1878A · 1878B 即時</div>
+        <div class="brand-sub">
+          <span class="dot-live"></span>
+          <span id="lblUpdate">載入中...</span>
+        </div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <div class="pill-count" id="lblBusCount">🚌 --</div>
+      <button class="btn-icon" id="btnRefresh" title="立即更新">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="M23 4v6h-6M1 20v-6h6"/>
+          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+        </svg>
+        <span>更新</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+
+  <main class="main-area">
+    <!-- MAP PANE -->
+    <section class="view-pane active" id="paneMap">
+      <div class="filter-strip" id="filterStrip"></div>
+      <div id="map"></div>
+
+      <div class="map-fab-stack">
+        <button class="fab-btn" id="btnFitAll" title="全部路線置中">🧭</button>
+        <button class="fab-btn" id="btnLocateMe" title="我的位置">📍</button>
+      </div>
+
+      <div class="map-drawer" id="mapDrawer">
+        <div class="drawer-handle-bar" id="drawerHandle">
+          <div class="drawer-pill"></div>
+          <div>
+            <div class="drawer-title" id="drawerTitle">1878 全部路線即時現況</div>
+            <div class="drawer-sub" id="drawerSub">點選上方路線或站牌查看詳細到站時間</div>
+          </div>
+          <span id="drawerToggleTxt" style="font-size:12px;color:#38BDF8;font-weight:700;">展開 ▲</span>
+        </div>
+        <div class="drawer-body" id="drawerBody"></div>
+      </div>
+    </section>
+
+    <!-- WIDGET BOARD PANE -->
+    <section class="view-pane" id="paneBoard">
+      <div class="board-scroll" id="boardGrid"></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="map">
+      <span class="ico">🗺️</span>
+      <span>即時地圖</span>
+    </button>
+    <button class="nav-btn" data-tab="board">
+      <span class="ico">📱</span>
+      <span>小工具總覽</span>
+    </button>
+  </nav>
+
+  <script>
+    const REFRESH_SECONDS = 20;
+    let countdown = REFRESH_SECONDS;
+    let map = null;
+    let geometries = null;
+    let latestStatus = null;
+    let activeFilter = 'ALL'; // 'ALL' | 'RUNNING' | routeKey (e.g. '187801')
+    let selectedRouteKey = '187801';
+    let hasInitialFit = false;
+    let userLocMarker = null;
+
+    const polyLayerGroup = L.layerGroup();
+    const stopLayerGroup = L.layerGroup();
+    const busLayerGroup = L.layerGroup();
+
+    const FILTERS = [
+      { id: 'ALL', label: '全部路線', color: '#38BDF8' },
+      { id: 'RUNNING', label: '僅行駛中', color: '#22C55E' },
+      { id: '187801', label: '1878 往宜蘭', color: '#0EA5E9' },
+      { id: '187802', label: '1878 往圓山', color: '#F97316' },
+      { id: '1878A1', label: '1878A 往宜蘭', color: '#8B5CF6' },
+      { id: '1878A2', label: '1878A 往圓山', color: '#EC4899' },
+      { id: '1878B1', label: '1878B 往宜蘭', color: '#10B981' },
+      { id: '1878B2', label: '1878B 往南港', color: '#14B8A6' },
+    ];
+
+    function initMap() {
+      map = L.map('map', {
+        zoomControl: false,
+        attributionControl: true
+      }).setView([24.92, 121.65], 11);
+
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(map);
+
+      polyLayerGroup.addTo(map);
+      stopLayerGroup.addTo(map);
+      busLayerGroup.addTo(map);
+    }
+
+    function renderFilters() {
+      const strip = document.getElementById('filterStrip');
+      strip.innerHTML = '';
+      FILTERS.forEach((f) => {
+        const btn = document.createElement('button');
+        btn.className = 'chip' + (activeFilter === f.id ? ' active' : '');
+        btn.innerHTML = `<span class="swatch" style="background:${f.color}"></span><span>${f.label}</span>`;
+        btn.onclick = () => {
+          activeFilter = f.id;
+          if (f.id !== 'ALL' && f.id !== 'RUNNING') {
+            selectedRouteKey = f.id;
+          }
+          renderFilters();
+          renderMapLayers();
+          renderDrawer();
+          fitVisibleBounds();
+        };
+        strip.appendChild(btn);
+      });
+    }
+
+    function isRouteVisible(route) {
+      if (activeFilter === 'ALL') return true;
+      if (activeFilter === 'RUNNING') return route.bus_count > 0 || route.summary_state === 'scheduled';
+      return route.key === activeFilter;
+    }
+
+    function renderMapLayers() {
+      polyLayerGroup.clearLayers();
+      stopLayerGroup.clearLayers();
+      busLayerGroup.clearLayers();
+
+      const statusByKey = {};
+      if (latestStatus && latestStatus.routes) {
+        latestStatus.routes.forEach((r) => { statusByKey[r.key] = r; });
+      }
+
+      if (geometries && geometries.routes) {
+        geometries.routes.forEach((g) => {
+          const st = statusByKey[g.key];
+          if (st && !isRouteVisible(st)) return;
+
+          const isFocused = activeFilter === g.key || activeFilter === 'ALL';
+          const weight = activeFilter === g.key ? 5 : 3;
+          const opacity = st && st.summary_state === 'unoperated' && activeFilter === 'ALL' ? 0.28 : (isFocused ? 0.85 : 0.7);
+
+          (g.polylines || []).forEach((pts) => {
+            if (!pts || pts.length < 2) return;
+            L.polyline(pts, {
+              color: g.color,
+              weight,
+              opacity,
+              dashArray: st && st.summary_state === 'unoperated' ? '6 6' : null
+            }).addTo(polyLayerGroup);
+          });
+
+          // Draw stop pins from live status (or geometry fallback)
+          const stops = (st && st.stops && st.stops.length) ? st.stops : (g.stops || []);
+          stops.forEach((s) => {
+            if (!s.lat || !s.lon) return;
+            const icon = L.divIcon({
+              className: 'bus-marker-wrap',
+              html: `<div class="stop-dot-marker" style="border-color:${g.color}"></div>`,
+              iconSize: [10, 10],
+              iconAnchor: [5, 5]
+            });
+            const marker = L.marker([s.lat, s.lon], { icon });
+            const carsHtml = (s.approaching_cars || []).map((c) =>
+              `<div>🚌 <b>${escapeHtml(c.car)}</b> — ${escapeHtml(c.ptime)}${c.is_full ? ' (滿座)' : ''}</div>`
+            ).join('');
+            marker.bindPopup(`
+              <div style="font-weight:800;font-size:14px;margin-bottom:4px;">${escapeHtml(s.name)}</div>
+              <div style="color:${g.color};font-weight:700;font-size:12px;">${escapeHtml(g.title)}</div>
+              <div style="margin-top:4px;">目前狀態：<b>${escapeHtml(s.ptime || '--')}</b></div>
+              ${carsHtml}
+              ${s.addr ? `<div style="margin-top:4px;color:#94A3B8;font-size:11px;">${escapeHtml(s.addr)}</div>` : ''}
+            `);
+            marker.on('click', () => {
+              selectedRouteKey = g.key;
+              renderDrawer();
+            });
+            marker.addTo(stopLayerGroup);
+          });
+        });
+      }
+
+      if (latestStatus && latestStatus.routes) {
+        latestStatus.routes.forEach((r) => {
+          if (!isRouteVisible(r)) return;
+          (r.buses || []).forEach((b) => {
+            // 小圓點 + 車牌；路線、下一站等資訊點一下圓點才顯示
+            const icon = L.divIcon({
+              className: 'bus-marker-wrap',
+              html: `<div class="bus-dot ${b.is_urgent ? 'urgent' : ''}" style="background:${b.color}"></div><div class="bus-plate">${escapeHtml(b.car)}${b.is_full ? ' 滿' : ''}</div>`,
+              iconSize: [12, 12],
+              iconAnchor: [6, 6],
+              popupAnchor: [0, -8]
+            });
+            const marker = L.marker([b.lat, b.lon], { icon, zIndexOffset: 500 });
+            marker.bindPopup(`
+              <div style="font-weight:800;font-size:15px;color:${b.color};">🚌 ${escapeHtml(b.car)}</div>
+              <div style="font-weight:700;margin-top:2px;">${escapeHtml(b.route_title)}</div>
+              ${b.next_stop ? `<div style="margin-top:4px;">下一站：<b>${escapeHtml(b.next_stop)}</b> (${escapeHtml(b.eta || '--')})</div>` : ''}
+              <div style="margin-top:4px;font-size:12px;color:#CBD5E1;">
+                ${b.is_accessible ? '♿ 無障礙車輛 · ' : ''}${b.is_full ? '🔴 座位已滿' : '🟢 尚有座位'}
+              </div>
+            `);
+            marker.addTo(busLayerGroup);
+          });
+        });
+      }
+
+      if (!hasInitialFit && geometries && geometries.routes && geometries.routes.length) {
+        fitVisibleBounds();
+        hasInitialFit = true;
+      }
+    }
+
+    function fitVisibleBounds() {
+      const bounds = L.latLngBounds([]);
+      polyLayerGroup.eachLayer((layer) => {
+        if (layer.getBounds) bounds.extend(layer.getBounds());
+      });
+      busLayerGroup.eachLayer((layer) => {
+        if (layer.getLatLng) bounds.extend(layer.getLatLng());
+      });
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [36, 36] });
+      }
+    }
+
+    function renderDrawer() {
+      if (!latestStatus || !latestStatus.routes) return;
+      const routes = latestStatus.routes;
+      let target = routes.find((r) => r.key === selectedRouteKey) || routes[0];
+      if (activeFilter !== 'ALL' && activeFilter !== 'RUNNING') {
+        target = routes.find((r) => r.key === activeFilter) || target;
+      }
+
+      const titleEl = document.getElementById('drawerTitle');
+      const subEl = document.getElementById('drawerSub');
+      const bodyEl = document.getElementById('drawerBody');
+
+      if (!target) return;
+      titleEl.innerHTML = `<span style="color:${target.color}">●</span> ${escapeHtml(target.title)} (${escapeHtml(target.summary_text)})`;
+
+      const activeSummary = routes
+        .filter((r) => r.bus_count > 0)
+        .map((r) => `${r.short_label}:${r.bus_count}輛`)
+        .join(' · ');
+      subEl.textContent = activeSummary ? `全系列行駛中：${activeSummary}` : '目前全系列暫無行駛中車輛';
+
+      bodyEl.innerHTML = '';
+      (target.stops || []).forEach((s) => {
+        const row = document.createElement('div');
+        row.className = 'stop-row';
+        const etaClass = s.is_urgent ? 'urgent' : (s.ptime && s.ptime.includes('發車') ? 'scheduled' : '');
+        const carsBadges = (s.approaching_cars || []).map((c) =>
+          `<span class="car-tag">🚌 ${escapeHtml(c.car)} (${escapeHtml(c.ptime)})</span>`
+        ).join('');
+
+        row.innerHTML = `
+          <div class="stop-left">
+            <div class="stop-seq" style="background:${target.color}">${s.seq}</div>
+            <div style="min-width:0">
+              <div class="stop-name">${escapeHtml(s.name)}</div>
+              ${carsBadges ? `<div class="stop-cars">${carsBadges}</div>` : ''}
+            </div>
+          </div>
+          <div class="stop-eta ${etaClass}">${escapeHtml(s.ptime || '--')}</div>
+        `;
+        row.onclick = () => {
+          if (s.lat && s.lon && map) {
+            map.setView([s.lat, s.lon], 15);
+            document.getElementById('mapDrawer').classList.remove('expanded');
+            updateDrawerHandleText();
+          }
+        };
+        bodyEl.appendChild(row);
+      });
+    }
+
+    function renderBoard() {
+      const grid = document.getElementById('boardGrid');
+      if (!latestStatus || !latestStatus.routes) return;
+      grid.innerHTML = '';
+
+      latestStatus.routes.forEach((r) => {
+        const card = document.createElement('div');
+        card.className = 'route-card';
+        const stateClass =
+          r.summary_state === 'running' ? 'state-running' :
+          r.summary_state === 'scheduled' ? 'state-scheduled' :
+          r.summary_state === 'error' ? 'state-error' : 'state-unoperated';
+
+        let stopsHtml = '';
+        if (r.summary_state === 'unoperated') {
+          stopsHtml = `<div style="font-size:12px;color:#94A3B8;padding:4px 2px;">${r.is_weekend_only ? '假日班次，今日未營運' : '今日未營運'}</div>`;
+        } else {
+          stopsHtml = (r.stops || []).map((s) => {
+            const plates = (s.approaching_cars || []).map((c) => c.car).join(', ');
+            return `
+              <div class="mini-stop-row">
+                <span class="mini-stop-name">${s.seq}. ${escapeHtml(s.name)}</span>
+                <span class="mini-stop-right">
+                  ${plates ? `<span class="mini-plate">🚌 ${escapeHtml(plates)}</span>` : ''}
+                  <span class="mini-eta ${s.is_urgent ? 'urgent' : ''}">${escapeHtml(s.ptime || '--')}</span>
+                </span>
+              </div>
+            `;
+          }).join('');
+        }
+
+        card.innerHTML = `
+          <div class="route-card-head">
+            <div class="route-title-wrap">
+              <span class="route-code-pill" style="background:${r.color}">${escapeHtml(r.short_label)}</span>
+              <span class="route-title">${escapeHtml(r.title)}</span>
+            </div>
+            <span class="state-badge ${stateClass}">${escapeHtml(r.summary_text)}</span>
+          </div>
+          <div class="mini-stops">${stopsHtml}</div>
+        `;
+        card.onclick = () => {
+          activeFilter = r.key;
+          selectedRouteKey = r.key;
+          switchTab('map');
+          renderFilters();
+          renderMapLayers();
+          renderDrawer();
+          fitVisibleBounds();
+        };
+        grid.appendChild(card);
+      });
+    }
+
+    function updateHeader() {
+      if (!latestStatus) return;
+      document.getElementById('lblUpdate').textContent = `更新 ${latestStatus.updated_at || '--'} (${countdown}s)`;
+      document.getElementById('lblBusCount').textContent = `🚌 ${latestStatus.total_buses} 輛行駛中`;
+    }
+
+    let geomResolve = null;
+    let statusResolve = null;
+
+    window.onAndroidGeometries = function (jsonStr) {
+      try {
+        geometries = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+      } finally {
+        if (geomResolve) {
+          geomResolve();
+          geomResolve = null;
+        }
+      }
+    };
+
+    window.onAndroidStatuses = function (jsonStr) {
+      try {
+        latestStatus = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+        countdown = REFRESH_SECONDS;
+        updateHeader();
+        renderMapLayers();
+        renderDrawer();
+        renderBoard();
+      } finally {
+        document.getElementById('btnRefresh').classList.remove('spinning');
+        if (statusResolve) {
+          statusResolve();
+          statusResolve = null;
+        }
+      }
+    };
+
+    async function fetchGeometries() {
+      if (window.AndroidBusBridge && typeof window.AndroidBusBridge.requestGeometries === 'function') {
+        return new Promise((resolve) => {
+          geomResolve = resolve;
+          window.AndroidBusBridge.requestGeometries();
+        });
+      }
+      const res = await fetch('/api/geometry');
+      geometries = await res.json();
+    }
+
+    async function fetchStatuses() {
+      const btn = document.getElementById('btnRefresh');
+      btn.classList.add('spinning');
+      try {
+        if (window.AndroidBusBridge && typeof window.AndroidBusBridge.requestStatuses === 'function') {
+          await new Promise((resolve) => {
+            statusResolve = resolve;
+            window.AndroidBusBridge.requestStatuses();
+          });
+          return;
+        }
+        const res = await fetch('/api/status');
+        latestStatus = await res.json();
+        countdown = REFRESH_SECONDS;
+        updateHeader();
+        renderMapLayers();
+        renderDrawer();
+        renderBoard();
+      } catch (err) {
+        console.error(err);
+        document.getElementById('lblUpdate').textContent = '更新失敗，稍後重試';
+      } finally {
+        btn.classList.remove('spinning');
+      }
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.nav-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === tab);
+      });
+      document.getElementById('paneMap').classList.toggle('active', tab === 'map');
+      document.getElementById('paneBoard').classList.toggle('active', tab === 'board');
+      if (tab === 'map' && map) {
+        setTimeout(() => map.invalidateSize(), 60);
+      }
+    }
+
+    function updateDrawerHandleText() {
+      const expanded = document.getElementById('mapDrawer').classList.contains('expanded');
+      document.getElementById('drawerToggleTxt').textContent = expanded ? '收合 ▼' : '展開 ▲';
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // Native Android deep-link entry point
+    window.focusRouteFromAndroid = function (routeKey) {
+      if (!routeKey) return;
+      activeFilter = routeKey;
+      selectedRouteKey = routeKey;
+      switchTab('map');
+      renderFilters();
+      renderMapLayers();
+      renderDrawer();
+      fitVisibleBounds();
+    };
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      const params = new URLSearchParams(window.location.search);
+      const qRoute = params.get('route');
+      const qView = params.get('view');
+      if (qRoute) {
+        activeFilter = qRoute;
+        selectedRouteKey = qRoute;
+      }
+
+      initMap();
+      renderFilters();
+
+      if (qView === 'board') switchTab('board');
+
+      document.querySelectorAll('.nav-btn').forEach((b) => {
+        b.onclick = () => switchTab(b.dataset.tab);
+      });
+      document.getElementById('btnRefresh').onclick = () => fetchStatuses();
+      document.getElementById('btnFitAll').onclick = () => fitVisibleBounds();
+      document.getElementById('drawerHandle').onclick = () => {
+        document.getElementById('mapDrawer').classList.toggle('expanded');
+        updateDrawerHandleText();
+      };
+      document.getElementById('btnLocateMe').onclick = () => {
+        if (!navigator.geolocation) return;
+        navigator.geolocation.getCurrentPosition((pos) => {
+          const { latitude, longitude } = pos.coords;
+          if (userLocMarker) map.removeLayer(userLocMarker);
+          userLocMarker = L.circleMarker([latitude, longitude], {
+            radius: 8, color: '#fff', weight: 2, fillColor: '#38BDF8', fillOpacity: 1
+          }).addTo(map).bindPopup('我的位置');
+          map.setView([latitude, longitude], 14);
+        });
+      };
+
+      await fetchGeometries();
+      await fetchStatuses();
+
+      setInterval(() => {
+        countdown--;
+        if (countdown <= 0) {
+          fetchStatuses();
+        } else {
+          updateHeader();
+        }
+        const ratio = Math.max(0, Math.min(1, countdown / REFRESH_SECONDS));
+        document.getElementById('progressFill').style.transform = `scaleX(${ratio})`;
+      }, 1000);
+
+    });
+  </script>
+</body>
+</html>
