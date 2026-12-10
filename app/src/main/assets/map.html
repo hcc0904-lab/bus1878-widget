@@ -319,6 +319,59 @@
       border: 1px solid rgba(148, 163, 184, 0.28);
     }
     .leaflet-popup-content { margin: 10px 12px; font-size: 13px; line-height: 1.45; }
+
+    /* 車頭方向：圓點外側的小三角形 */
+    .bus-arrow { position: absolute; left: 0; top: 0; width: 12px; height: 12px; pointer-events: none; }
+    .bus-arrow::before {
+      content: ''; position: absolute; left: 1px; top: -11px;
+      border-left: 5px solid transparent; border-right: 5px solid transparent;
+      border-bottom: 9px solid #fff;
+      filter: drop-shadow(0 0 1.5px rgba(0,0,0,0.95)) drop-shadow(0 0 1px rgba(0,0,0,0.9));
+    }
+    .bus-stale { opacity: 0.45; }
+
+    /* 底圖切換 */
+    .layer-panel {
+      position: absolute; right: 62px; bottom: 136px; z-index: 620;
+      background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(148,163,184,0.3);
+      border-radius: 12px; padding: 6px; display: none; min-width: 170px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    }
+    .layer-panel.open { display: block; }
+    .layer-opt {
+      display: flex; align-items: center; gap: 8px; width: 100%;
+      background: transparent; border: 0; color: #E2E8F0; text-align: left;
+      font-size: 13px; padding: 10px; border-radius: 8px; cursor: pointer;
+    }
+    .layer-opt.active { background: #0284C7; color: #fff; font-weight: 700; }
+
+    /* TDX 設定面板 */
+    .sheet-backdrop {
+      position: fixed; inset: 0; background: rgba(2,6,23,0.65); z-index: 2000;
+      display: none; align-items: flex-end; justify-content: center;
+    }
+    .sheet-backdrop.open { display: flex; }
+    .sheet {
+      width: min(520px, 100%); background: #0F172A; color: #E2E8F0;
+      border-radius: 18px 18px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+      border-top: 1px solid rgba(148,163,184,0.3); max-height: 90vh; overflow: auto;
+    }
+    .sheet h3 { margin: 0 0 6px; font-size: 17px; }
+    .sheet p { margin: 0 0 10px; font-size: 13px; color: #94A3B8; line-height: 1.55; }
+    .sheet label { display: block; font-size: 13px; font-weight: 700; margin: 10px 0 4px; }
+    .sheet input {
+      width: 100%; font-size: 16px; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid rgba(148,163,184,0.35); background: #1E293B; color: #F8FAFC;
+    }
+    .sheet .row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+    .sheet button.act {
+      flex: 1; min-height: 44px; border-radius: 10px; font-size: 14px; font-weight: 700;
+      border: 1px solid rgba(148,163,184,0.35); background: #1E293B; color: #E2E8F0;
+    }
+    .sheet button.act.primary { background: #0284C7; border-color: #38BDF8; color: #fff; }
+    .sheet .msg { margin-top: 12px; font-size: 13px; min-height: 18px; }
+    .sheet .msg.ok { color: #86EFAC; } .sheet .msg.err { color: #FCA5A5; }
+    .sheet a { color: #38BDF8; }
   </style>
 </head>
 <body>
@@ -335,6 +388,7 @@
     </div>
     <div class="header-actions">
       <div class="pill-count" id="lblBusCount">🚌 --</div>
+      <button class="btn-icon" id="btnSettings" title="資料來源設定" aria-label="資料來源設定">⚙</button>
       <button class="btn-icon" id="btnRefresh" title="立即更新">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
           <path d="M23 4v6h-6M1 20v-6h6"/>
@@ -356,7 +410,9 @@
       <div class="map-fab-stack">
         <button class="fab-btn" id="btnFitAll" title="全部路線置中">🧭</button>
         <button class="fab-btn" id="btnLocateMe" title="我的位置">📍</button>
+        <button class="fab-btn" id="btnLayers" title="切換底圖">🗂️</button>
       </div>
+      <div class="layer-panel" id="layerPanel"></div>
 
       <div class="map-drawer" id="mapDrawer">
         <div class="drawer-handle-bar" id="drawerHandle">
@@ -376,6 +432,27 @@
       <div class="board-scroll" id="boardGrid"></div>
     </section>
   </main>
+
+  <div class="sheet-backdrop" id="tdxSheet">
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="tdxTitle">
+      <h3 id="tdxTitle">資料來源設定</h3>
+      <p>主要資料來自台灣好行網站，不需金鑰。填入交通部 TDX 金鑰後會再多兩項功能：
+        客運點上顯示<b>車頭方向</b>、點開可看<b>時速與 GPS 回報時間</b>；台灣好行讀不到時自動改用 TDX。</p>
+      <p>金鑰申請：到 <a href="https://tdx.transportdata.tw/register">tdx.transportdata.tw</a> 免費註冊，
+        在「會員中心 → API 金鑰」取得 Client Id 與 Client Secret。</p>
+      <div id="tdxState" style="font-size:13px;margin-bottom:4px;"></div>
+      <label for="tdxId">Client Id</label>
+      <input id="tdxId" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label for="tdxSec">Client Secret</label>
+      <input id="tdxSec" type="password" autocomplete="off">
+      <div class="row">
+        <button class="act" id="tdxClear">清除金鑰</button>
+        <button class="act" id="tdxClose">關閉</button>
+        <button class="act primary" id="tdxSave">儲存並測試</button>
+      </div>
+      <div class="msg" id="tdxMsg"></div>
+    </div>
+  </div>
 
   <nav class="bottom-nav">
     <button class="nav-btn active" data-tab="map">
@@ -420,14 +497,83 @@
         attributionControl: true
       }).setView([24.92, 121.65], 11);
 
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap'
-      }).addTo(map);
+      setBasemap(loadPref('basemap', 'emap'));
 
       polyLayerGroup.addTo(map);
       stopLayerGroup.addTo(map);
       busLayerGroup.addTo(map);
+    }
+
+    // ---- 底圖 ----
+    const NLSC = '&copy; 內政部國土測繪中心';
+    const BASEMAPS = {
+      emap:  { label: '臺灣通用電子地圖', url: 'https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', attr: NLSC, maxNativeZoom: 19 },
+      gray:  { label: '電子地圖（灰階）', url: 'https://wmts.nlsc.gov.tw/wmts/EMAP01/default/GoogleMapsCompatible/{z}/{y}/{x}', attr: NLSC, maxNativeZoom: 19 },
+      osm:   { label: 'OpenStreetMap', url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attr: '&copy; OpenStreetMap', maxNativeZoom: 19 }
+    };
+    let baseLayer = null;
+    let currentBase = 'emap';
+
+    function loadPref(k, d) { try { return localStorage.getItem('b1878_' + k) || d; } catch (e) { return d; } }
+    function savePref(k, v) { try { localStorage.setItem('b1878_' + k, v); } catch (e) {} }
+
+    function setBasemap(id, auto) {
+      if (!BASEMAPS[id]) id = 'emap';
+      const b = BASEMAPS[id];
+      if (baseLayer) map.removeLayer(baseLayer);
+      baseLayer = L.tileLayer(b.url, { maxZoom: 19, maxNativeZoom: b.maxNativeZoom, attribution: b.attr });
+      // 國土測繪中心圖磚載入失敗時，自動退回 OpenStreetMap
+      let errors = 0;
+      baseLayer.on('tileerror', () => {
+        errors++;
+        if (errors === 12 && id !== 'osm') setBasemap('osm', true);   // 暫時退回，不覆蓋你的選擇
+      });
+      baseLayer.addTo(map);
+      baseLayer.bringToBack();
+      currentBase = id;
+      if (!auto) savePref('basemap', id);
+      renderLayerPanel();
+    }
+
+    function renderLayerPanel() {
+      const panel = document.getElementById('layerPanel');
+      if (!panel) return;
+      panel.innerHTML = Object.keys(BASEMAPS).map((id) =>
+        `<button class="layer-opt ${id === currentBase ? 'active' : ''}" data-base="${id}">${BASEMAPS[id].label}</button>`
+      ).join('');
+    }
+
+    // ---- TDX 設定 ----
+    function openTdxSheet() {
+      let cfg = { configured: false };
+      try { cfg = JSON.parse(window.AndroidBusBridge.getTdxConfig()); } catch (e) {}
+      document.getElementById('tdxState').textContent = cfg.configured
+        ? `目前已設定金鑰（${cfg.id || ''}）` : '目前未設定金鑰（只使用台灣好行）';
+      document.getElementById('tdxId').value = '';
+      document.getElementById('tdxSec').value = '';
+      setTdxMsg('', '');
+      document.getElementById('tdxSheet').classList.add('open');
+    }
+    function setTdxMsg(text, cls) {
+      const el = document.getElementById('tdxMsg');
+      el.textContent = text;
+      el.className = 'msg ' + (cls || '');
+    }
+    window.onTdxTest = function (jsonStr) {
+      let r = {};
+      try { r = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr; } catch (e) {}
+      setTdxMsg(r.msg || '完成', r.ok ? 'ok' : 'err');
+      fetchStatuses();
+    };
+
+    function compass(deg) {
+      if (deg == null || isNaN(deg)) return '';
+      return ['北', '東北', '東', '東南', '南', '西南', '西', '西北'][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+    }
+    function ageText(sec) {
+      if (sec == null) return '';
+      if (sec < 60) return `${sec} 秒前`;
+      return `${Math.floor(sec / 60)} 分 ${sec % 60} 秒前`;
     }
 
     function renderFilters() {
@@ -523,7 +669,9 @@
             // 小圓點 + 車牌；路線、下一站等資訊點一下圓點才顯示
             const icon = L.divIcon({
               className: 'bus-marker-wrap',
-              html: `<div class="bus-dot ${b.is_urgent ? 'urgent' : ''}" style="background:${b.color}"></div><div class="bus-plate">${escapeHtml(b.car)}${b.is_full ? ' 滿' : ''}</div>`,
+              html: `<div class="${b.gps_age_sec > 120 ? 'bus-stale' : ''}">`
+                + (b.heading != null ? `<div class="bus-arrow" style="transform:rotate(${Number(b.heading) || 0}deg)"></div>` : '')
+                + `<div class="bus-dot ${b.is_urgent ? 'urgent' : ''}" style="background:${b.color}"></div><div class="bus-plate">${escapeHtml(b.car)}${b.is_full ? ' 滿' : ''}</div></div>`,
               iconSize: [12, 12],
               iconAnchor: [6, 6],
               popupAnchor: [0, -8]
@@ -536,6 +684,10 @@
               <div style="margin-top:4px;font-size:12px;color:#CBD5E1;">
                 ${b.is_accessible ? '♿ 無障礙車輛 · ' : ''}${b.is_full ? '🔴 座位已滿' : '🟢 尚有座位'}
               </div>
+              ${b.speed != null || b.heading != null ? `<div style="margin-top:4px;font-size:12px;color:#CBD5E1;">
+                ${b.speed != null ? `時速 ${Math.round(b.speed)} km/h` : ''}${b.speed != null && b.heading != null ? ' · ' : ''}${b.heading != null ? `往${compass(b.heading)}方行駛` : ''}
+              </div>` : ''}
+              ${b.gps_time ? `<div style="font-size:12px;color:#94A3B8;">GPS ${escapeHtml(b.gps_time)}（${ageText(b.gps_age_sec)}）</div>` : ''}
             `);
             marker.addTo(busLayerGroup);
           });
@@ -668,7 +820,9 @@
 
     function updateHeader() {
       if (!latestStatus) return;
-      document.getElementById('lblUpdate').textContent = `更新 ${latestStatus.updated_at || '--'} (${countdown}s)`;
+      const src = latestStatus.tdx_fallback_routes > 0 ? ' · 部分用 TDX'
+        : (latestStatus.tdx_enriched ? ' · 好行+TDX' : '');
+      document.getElementById('lblUpdate').textContent = `更新 ${latestStatus.updated_at || '--'} (${countdown}s)${src}`;
       document.getElementById('lblBusCount').textContent = `🚌 ${latestStatus.total_buses} 輛行駛中`;
     }
 
@@ -796,6 +950,37 @@
       });
       document.getElementById('btnRefresh').onclick = () => fetchStatuses();
       document.getElementById('btnFitAll').onclick = () => fitVisibleBounds();
+      document.getElementById('btnLayers').onclick = (e) => {
+        e.stopPropagation();
+        document.getElementById('layerPanel').classList.toggle('open');
+      };
+      document.getElementById('layerPanel').onclick = (e) => {
+        const b = e.target.closest('[data-base]');
+        if (!b) return;
+        setBasemap(b.dataset.base);
+        document.getElementById('layerPanel').classList.remove('open');
+      };
+      map.on('click', () => document.getElementById('layerPanel').classList.remove('open'));
+
+      const hasBridge = !!window.AndroidBusBridge;
+      document.getElementById('btnSettings').style.display = hasBridge ? '' : 'none';
+      document.getElementById('btnSettings').onclick = openTdxSheet;
+      document.getElementById('tdxClose').onclick = () => document.getElementById('tdxSheet').classList.remove('open');
+      document.getElementById('tdxSheet').onclick = (e) => {
+        if (e.target.id === 'tdxSheet') e.target.classList.remove('open');
+      };
+      document.getElementById('tdxSave').onclick = () => {
+        const id = document.getElementById('tdxId').value.trim();
+        const sec = document.getElementById('tdxSec').value.trim();
+        if (!id || !sec) { setTdxMsg('請填入 Client Id 與 Client Secret', 'err'); return; }
+        setTdxMsg('連線測試中…', '');
+        window.AndroidBusBridge.saveTdxKey(id, sec);
+      };
+      document.getElementById('tdxClear').onclick = () => {
+        setTdxMsg('清除中…', '');
+        window.AndroidBusBridge.saveTdxKey('', '');
+        document.getElementById('tdxState').textContent = '目前未設定金鑰（只使用台灣好行）';
+      };
       document.getElementById('drawerHandle').onclick = () => {
         document.getElementById('mapDrawer').classList.toggle('expanded');
         updateDrawerHandleText();
