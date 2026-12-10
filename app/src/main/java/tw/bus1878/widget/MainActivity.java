@@ -127,6 +127,31 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** 設定面板用：目前 TDX 金鑰狀態（不回傳 Secret）。 */
+        @JavascriptInterface
+        public String getTdxConfig() {
+            try {
+                return new JSONObject().put("configured", TdxClient.configured(app))
+                        .put("id", TdxClient.maskedId(app)).toString();
+            } catch (Exception e) {
+                return "{\"configured\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void saveTdxKey(String id, String secret) {
+            io.execute(() -> {
+                TdxClient.saveKey(app, id, secret);
+                String msg;
+                if (!TdxClient.configured(app)) {
+                    msg = "{\"ok\":true,\"msg\":\"已清除 TDX 金鑰，只使用台灣好行資料。\"}";
+                } else {
+                    msg = TdxClient.test(app).toString();
+                }
+                sendToPage("onTdxTest", msg);
+            });
+        }
+
         @JavascriptInterface
         public void requestStatuses() {
             io.execute(() -> {

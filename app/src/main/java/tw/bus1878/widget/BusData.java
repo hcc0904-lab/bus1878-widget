@@ -106,7 +106,7 @@ final class BusData {
 
     // ---------------- 即時狀態 ----------------
 
-    private static JSONObject parseStatus(Meta m, JSONObject j) throws JSONException {
+    static JSONObject parseStatus(Meta m, JSONObject j) throws JSONException {
         JSONArray data = j.optJSONArray("data");
         JSONArray stopInfo = j.optJSONArray("stop");
         JSONArray cars = j.optJSONArray("cars");
@@ -248,30 +248,77 @@ final class BusData {
         return o;
     }
 
-    /** 同時抓 6 個路線方向，存入快取並回傳。 */
+    /**
+     * 同時抓 6 個路線方向，存入快取並回傳。
+     * 有設定 TDX 金鑰時：台灣好行讀取失敗的路線改用 TDX；並為每台車補上方向、時速、GPS 時間。
+     */
     static synchronized JSONObject fetchStatuses(Context c) throws JSONException {
         ExecutorService pool = Executors.newFixedThreadPool(ROUTES.length);
         List<Future<JSONObject>> fs = new ArrayList<>();
         for (Meta m : ROUTES) fs.add(pool.submit(() -> parseStatus(m, fetch(4, m.key))));
+        boolean tdx = TdxClient.configured(c);
         JSONArray routes = new JSONArray();
-        int total = 0, failed = 0;
+        int total = 0, failed = 0, fromTdx = 0;
         for (int i = 0; i < ROUTES.length; i++) {
             JSONObject r;
             try {
                 r = fs.get(i).get();
+                r.put("source", "taiwanbus");
             } catch (Exception e) {
-                failed++;
                 Throwable t = e.getCause() != null ? e.getCause() : e;
-                r = errorRoute(ROUTES[i], t.getMessage());
+                r = null;
+                if (tdx) {
+                    try {
+                        r = parseStatus(ROUTES[i], TdxClient.asTaiwanBus(c, ROUTES[i]));
+                        r.put("source", "tdx");
+                        fromTdx++;
+                    } catch (Exception e2) {
+                        t = e2;
+                    }
+                }
+                if (r == null) {
+                    failed++;
+                    r = errorRoute(ROUTES[i], t.getMessage());
+                }
             }
             total += r.optInt("bus_count", 0);
             routes.put(r);
         }
         pool.shutdown();
+
+        boolean enriched = false;
+        if (tdx) {
+            try {
+                Map<String, TdxClient.Pos> pos = TdxClient.positions(c);
+                long now = System.currentTimeMillis();
+                for (int i = 0; i < routes.length(); i++) {
+                    JSONArray buses = routes.getJSONObject(i).optJSONArray("buses");
+                    if (buses == null) continue;
+                    for (int k = 0; k < buses.length(); k++) {
+                        JSONObject b = buses.getJSONObject(k);
+                        TdxClient.Pos p = pos.get(b.optString("car"));
+                        if (p == null) continue;
+                        if (p.heading != null) b.put("heading", p.heading);
+                        if (p.speed != null) b.put("speed", p.speed);
+                        if (p.gpsTime > 0) {
+                            b.put("gps_time", new SimpleDateFormat("HH:mm:ss", Locale.TAIWAN).format(new Date(p.gpsTime)));
+                            b.put("gps_age_sec", Math.max(0, (now - p.gpsTime) / 1000));
+                        }
+                        enriched = true;
+                    }
+                }
+            } catch (Exception ignored) {
+                // TDX 暫時讀不到時，只是少了方向與時速，不影響主要資料
+            }
+        }
+
         JSONObject out = new JSONObject();
         out.put("updated_at", new SimpleDateFormat("HH:mm:ss", Locale.TAIWAN).format(new Date()));
         out.put("total_buses", total);
         out.put("failed", failed);
+        out.put("tdx_enabled", tdx);
+        out.put("tdx_enriched", enriched);
+        out.put("tdx_fallback_routes", fromTdx);
         out.put("routes", routes);
         if (failed < ROUTES.length) prefs(c).edit().putString("status", out.toString()).apply();
         return out;
